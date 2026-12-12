@@ -496,6 +496,7 @@ impl MobileApp {
     }
 
     fn controls(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
         self.notice_line(ui);
         // A download's terms come first, where they are seen without scrolling.
         self.terms_sheet(ui);
