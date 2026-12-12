@@ -689,12 +689,12 @@ impl MobileApp {
                 }
             }
         });
+        let model = terms.model;
         if let Some(url) = open_url {
             self.open_link(url);
         }
         match answer {
             Some(true) => {
-                let model = terms.model;
                 self.terms = None;
                 let command = Command::ModelsDownload { model: DownloadModel::upscaler(model), accept_terms: true, accept_unread_card: false };
                 if let Some(Outcome::Started { job }) = self.run(command) {
