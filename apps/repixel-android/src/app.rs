@@ -26,7 +26,7 @@ const GALLERY_LIMIT: usize = 600;
 /// a tablet.
 const CELL: f32 = 112.0;
 
-/// The width of the controls column beside the photo on a wide screen, in points.
+/// The width of the controls panel beside the photo on a wide screen, in points.
 const SIDE_COLUMN: f32 = 360.0;
 
 /// The narrowest screen, in points, that shows the photo beside its controls: a tablet, an unfolded Fold, or a phone
@@ -144,6 +144,9 @@ impl MobileApp {
         } else {
             self.gallery_screen(ui);
         }
+        // Android can bring the app back (unlocking, returning from Settings) without asking for a frame; a slow tick
+        // makes sure the screen is drawn and photo access is checked again.
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
 
     /// Runs `command`, showing its error, if any, as the notice. Returns its outcome.
@@ -179,7 +182,7 @@ impl MobileApp {
         self.follow_downloads();
         self.follow_photo_jobs();
         // Access is asked again now and then: the person may come back from the settings page having allowed it.
-        if self.access == PhotoAccess::Denied && self.frames.is_multiple_of(30) {
+        if self.access == PhotoAccess::Denied && self.frames.is_multiple_of(2) {
             self.access = self.platform.photo_access();
             if self.access == PhotoAccess::Granted {
                 self.photos = None;
@@ -437,24 +440,20 @@ impl MobileApp {
         if self.open.is_none() {
             return;
         }
-        if is_wide(ui.available_size()) {
-            // A tablet, an unfolded Fold or a phone on its side: the photo beside its controls.
-            let column = SIDE_COLUMN.min(ui.available_width() * 0.4);
-            let height = ui.available_height();
-            ui.horizontal_top(|ui| {
-                let viewer = vec2(ui.available_width() - column - ui.spacing().item_spacing.x, height);
-                self.viewer(ui, viewer);
-                ui.vertical(|ui| {
-                    ui.set_width(column);
-                    ScrollArea::vertical().id_salt("controls").auto_shrink([false, false]).show(ui, |ui| self.controls(ui));
-                });
-            });
+        // The controls take a panel of their own, beside the photo on a wide screen (a tablet, an unfolded Fold, a
+        // phone on its side) and under it on a phone, so they never run off the screen; the photo takes the rest.
+        let panel = if is_wide(ui.available_size()) {
+            egui::Panel::right("controls").exact_size(SIDE_COLUMN.min(ui.available_width() * 0.4))
         } else {
-            let controls = 330.0_f32.min(ui.available_height() * 0.55);
-            let viewer = vec2(ui.available_width(), (ui.available_height() - controls).max(120.0));
-            self.viewer(ui, viewer);
+            egui::Panel::bottom("controls").exact_size(330.0_f32.min(ui.available_height() * 0.55))
+        };
+        panel.resizable(false).show(ui, |ui| {
             ScrollArea::vertical().id_salt("controls").auto_shrink([false, false]).show(ui, |ui| self.controls(ui));
-        }
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            let size = ui.available_size();
+            self.viewer(ui, size);
+        });
     }
 
     fn viewer(&mut self, ui: &mut Ui, size: egui::Vec2) {
@@ -476,12 +475,13 @@ impl MobileApp {
 
     fn controls(&mut self, ui: &mut Ui) {
         self.notice_line(ui);
+        // A download's terms come first, where they are seen without scrolling.
+        self.terms_sheet(ui);
         self.comparison_row(ui);
         self.model_row(ui);
         self.size_row(ui);
         ui.add_space(8.0);
         self.action_row(ui);
-        self.terms_sheet(ui);
     }
 
     fn notice_line(&mut self, ui: &mut Ui) {
@@ -536,7 +536,9 @@ impl MobileApp {
             }
             (Some(Availability::Ready { .. }), None) => {}
             (Some(Availability::Unavailable { reason }), None) => {
-                ui.label(RichText::new(reason.clone()).weak());
+                // The client's reason when nothing is installed names its internal role; say it plainly instead.
+                let reason = if reason.contains("no model is chosen") { self.tr.t("This model is not on this device yet.") } else { reason.clone() };
+                ui.label(RichText::new(reason).weak());
                 if ui.add(Button::new(self.tr.t("Download model")).min_size(vec2(0.0, 44.0))).clicked() {
                     self.ask_terms(running);
                 }
@@ -558,10 +560,12 @@ impl MobileApp {
                     pick = Some(factor);
                 }
             }
-            if let Ok(Outcome::OutputSize { source, target }) = self.engine.execute(Command::EnhanceOutputSize) {
-                ui.label(RichText::new(format!("{} × {} → {} × {}", source.width(), source.height(), target.width(), target.height())).weak());
-            }
         });
+        if let Ok(Outcome::OutputSize { source, target }) = self.engine.execute(Command::EnhanceOutputSize) {
+            // No arrow: the bundled fonts have none.
+            let to = self.tr.t("to");
+            ui.label(RichText::new(format!("{} × {} {to} {} × {}", source.width(), source.height(), target.width(), target.height())).weak());
+        }
         if let Some(factor) = pick {
             self.run(Command::EnhanceSetScale { request: ScaleRequest::Factor { factor: f64::from(factor) } });
         }
@@ -629,7 +633,6 @@ impl MobileApp {
     fn terms_sheet(&mut self, ui: &mut Ui) {
         let Some(terms) = self.terms.as_ref() else { return };
         let mut answer = None;
-        ui.add_space(12.0);
         ui.group(|ui| {
             let mb = terms.bytes.div_ceil(1_000_000);
             ui.label(RichText::new(format!("{} {} ({mb} MB)", self.tr.t("Download"), self.tr.t(terms.model.label()))).strong());
