@@ -633,6 +633,7 @@ impl MobileApp {
     fn terms_sheet(&mut self, ui: &mut Ui) {
         let Some(terms) = self.terms.as_ref() else { return };
         let mut answer = None;
+        let mut open_url = None;
         ui.group(|ui| {
             let mb = terms.bytes.div_ceil(1_000_000);
             ui.label(RichText::new(format!("{} {} ({mb} MB)", self.tr.t("Download"), self.tr.t(terms.model.label()))).strong());
@@ -655,14 +656,22 @@ impl MobileApp {
                 shown.push((file.host.as_str(), file.licence.as_str()));
                 let names: Vec<&str> = terms.files.iter().filter(|f| f.host == file.host && f.licence == file.licence).map(|f| f.file.as_str()).collect();
                 ui.label(RichText::new(format!("{} · {} · {}", names.join(", "), file.host, file.licence)).small());
-                if let Some(url) = &file.url {
-                    ui.hyperlink(url);
+                // egui opens no links on Android; the system's browser does.
+                if let Some(url) = &file.url
+                    && ui.link(url).clicked()
+                {
+                    open_url = Some(url.clone());
                 }
                 if let Some(note) = &file.note {
                     ui.label(RichText::new(note).small().weak());
                 }
             }
         });
+        if let Some(url) = open_url
+            && let Err(e) = self.platform.open_url(&url)
+        {
+            self.notice = Some(e);
+        }
         match answer {
             Some(true) => {
                 let model = terms.model;

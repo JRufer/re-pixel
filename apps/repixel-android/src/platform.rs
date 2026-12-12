@@ -22,6 +22,9 @@ pub trait Platform: Send + Sync {
     /// sentence the screen can show.
     fn open_app_settings(&self) -> Result<(), String>;
 
+    /// Opens `url` in the system's browser. An error is a sentence the screen can show.
+    fn open_url(&self, url: &str) -> Result<(), String>;
+
     /// The folders whose pictures the gallery lists, most likely first.
     fn photo_folders(&self) -> Vec<PathBuf>;
 
@@ -57,6 +60,10 @@ impl Platform for Folders {
 
     fn open_app_settings(&self) -> Result<(), String> {
         Err("This system has no settings page for the app.".to_owned())
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        Err(format!("Open {url} in a browser to read it."))
     }
 
     fn photo_folders(&self) -> Vec<PathBuf> {

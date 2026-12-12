@@ -128,6 +128,25 @@ impl Platform for AndroidPlatform {
         .map_err(|e| format!("The settings page did not open: {e}"))
     }
 
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        with_context(|env, context| {
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let text = env.new_string(url)?;
+            let uri = env
+                .call_static_method(jni_str!("android/net/Uri"), jni_str!("parse"), jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"), &[JValue::from(&text)])?
+                .l()?;
+            let intent = env.new_object(
+                jni_str!("android/content/Intent"),
+                jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
+                &[JValue::from(&action), JValue::Object(&uri)],
+            )?;
+            env.call_method(&intent, jni_str!("addFlags"), jni_sig!("(I)Landroid/content/Intent;"), &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)])?;
+            env.call_method(&context, jni_str!("startActivity"), jni_sig!("(Landroid/content/Intent;)V"), &[JValue::Object(&intent)])?;
+            Ok(())
+        })
+        .map_err(|e| format!("No browser opened {url}: {e}"))
+    }
+
     fn photo_folders(&self) -> Vec<PathBuf> {
         let shared = Path::new(SHARED);
         vec![shared.join("DCIM"), shared.join("Pictures"), shared.join("Download")]
