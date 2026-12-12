@@ -152,6 +152,10 @@ impl Platform for AndroidPlatform {
         vec![shared.join("DCIM"), shared.join("Pictures"), shared.join("Download")]
     }
 
+    fn downloads_folder(&self) -> PathBuf {
+        Path::new(SHARED).join("Download")
+    }
+
     fn save_folder(&self) -> PathBuf {
         Path::new(SHARED).join("Pictures").join("RePixel")
     }

@@ -548,10 +548,36 @@ impl MobileApp {
                 if ui.add(Button::new(self.tr.t("Download model")).min_size(vec2(0.0, 44.0))).clicked() {
                     self.ask_terms(running);
                 }
+                self.install_row(ui);
             }
             (None, None) => {
                 ui.label(RichText::new(self.tr.t("The AI models could not be set up on this phone.")).weak());
             }
+        }
+    }
+
+    /// Model files in the Download folder, each with a button that installs it: for when the in-app download
+    /// cannot reach the publisher, the person fetches the file with the browser instead.
+    fn install_row(&mut self, ui: &mut Ui) {
+        let files = gallery::model_files(&self.platform.downloads_folder());
+        if files.is_empty() {
+            ui.label(RichText::new(self.tr.t("Or fetch the model file with your browser; it can then be installed from the Download folder.")).small().weak());
+            return;
+        }
+        let mut install = None;
+        for path in files.iter().take(3) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if ui.add(Button::new(format!("{} {name}", self.tr.t("Install"))).min_size(vec2(0.0, 40.0)).wrap()).clicked() {
+                install = Some(path.clone());
+            }
+        }
+        if let Some(path) = install {
+            match self.run(Command::ModelsInstall { path }) {
+                Some(Outcome::Installed { which, .. }) => self.notice = Some(format!("{} {}", self.tr.t("Installed"), self.tr.t(which.label()))),
+                Some(Outcome::FacesInstalled { .. }) => self.notice = Some(self.tr.t("Installed the face model; it is not used on this device yet.")),
+                _ => {}
+            }
+            self.refresh_models();
         }
     }
 

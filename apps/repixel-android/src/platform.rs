@@ -28,6 +28,9 @@ pub trait Platform: Send + Sync {
     /// The folders whose pictures the gallery lists, most likely first.
     fn photo_folders(&self) -> Vec<PathBuf>;
 
+    /// The folder a browser saves downloads to, where a model file fetched by hand can be installed from.
+    fn downloads_folder(&self) -> PathBuf;
+
     /// Where saved results go, made when the first one is saved.
     fn save_folder(&self) -> PathBuf;
 
@@ -68,6 +71,10 @@ impl Platform for Folders {
 
     fn photo_folders(&self) -> Vec<PathBuf> {
         self.photos.clone()
+    }
+
+    fn downloads_folder(&self) -> PathBuf {
+        self.photos.first().cloned().unwrap_or_default()
     }
 
     fn save_folder(&self) -> PathBuf {
