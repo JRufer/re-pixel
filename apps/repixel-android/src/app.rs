@@ -636,16 +636,8 @@ impl MobileApp {
         ui.group(|ui| {
             let mb = terms.bytes.div_ceil(1_000_000);
             ui.label(RichText::new(format!("{} {} ({mb} MB)", self.tr.t("Download"), self.tr.t(terms.model.label()))).strong());
-            for file in &terms.files {
-                ui.label(format!("{} · {} · {}", file.file, file.host, file.licence));
-                if let Some(url) = &file.url {
-                    ui.hyperlink(url);
-                }
-                if let Some(note) = &file.note {
-                    ui.label(RichText::new(note).weak());
-                }
-            }
-            ui.label(self.tr.t("The model downloads from its publisher, under the licence above. Downloading accepts it."));
+            ui.label(self.tr.t("The model downloads from its publisher, under the licence below. Downloading accepts it."));
+            // The buttons come before the details, so they are on screen without scrolling.
             ui.horizontal(|ui| {
                 if ui.add(Button::new(self.tr.t("Download")).min_size(vec2(120.0, 44.0))).clicked() {
                     answer = Some(true);
@@ -654,6 +646,22 @@ impl MobileApp {
                     answer = Some(false);
                 }
             });
+            // Files from one host under one licence (a model and its variant) are listed together.
+            let mut shown: Vec<(&str, &str)> = Vec::new();
+            for file in &terms.files {
+                if shown.contains(&(file.host.as_str(), file.licence.as_str())) {
+                    continue;
+                }
+                shown.push((file.host.as_str(), file.licence.as_str()));
+                let names: Vec<&str> = terms.files.iter().filter(|f| f.host == file.host && f.licence == file.licence).map(|f| f.file.as_str()).collect();
+                ui.label(RichText::new(format!("{} · {} · {}", names.join(", "), file.host, file.licence)).small());
+                if let Some(url) = &file.url {
+                    ui.hyperlink(url);
+                }
+                if let Some(note) = &file.note {
+                    ui.label(RichText::new(note).small().weak());
+                }
+            }
         });
         match answer {
             Some(true) => {

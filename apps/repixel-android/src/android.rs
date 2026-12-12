@@ -33,6 +33,11 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = start(app) {
         log::error!("{e}");
     }
+    // The activity is gone. Android may start a new one in this same process, but winit's event loop can be made
+    // only once per process, so that start would fail and leave a blank window. Ending the process here makes
+    // Android start the next activity in a fresh one.
+    log::info!("RePixel's activity ended; leaving the process");
+    std::process::exit(0);
 }
 
 fn start(app: AndroidApp) -> Result<(), String> {
