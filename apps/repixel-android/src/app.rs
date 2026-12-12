@@ -38,6 +38,9 @@ pub fn is_wide(size: egui::Vec2) -> bool {
     size.x >= WIDE && size.x > size.y * 0.9
 }
 
+/// How long the same link is not opened again (see `MobileApp::open_link`).
+const LINK_ECHO: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Room kept free at the top for Android's status bar, which the app's window lies under.
 const STATUS_BAR: f32 = 28.0;
 
@@ -97,6 +100,8 @@ pub struct MobileApp {
     downloads: Vec<JobId>,
     notice: Option<String>,
     frames: u64,
+    /// The last link opened, and when.
+    last_link: Option<(String, std::time::Instant)>,
 }
 
 impl MobileApp {
@@ -122,6 +127,7 @@ impl MobileApp {
             downloads: Vec::new(),
             notice: None,
             frames: 0,
+            last_link: None,
         };
         // A phone runs Photo's faster version: the transformer takes several times longer and more memory.
         app.run(Command::ModelsSetPhotoVersion { version: PhotoVersion::Faster });
@@ -624,6 +630,22 @@ impl MobileApp {
 
     // ----- model downloads -----------------------------------------------------------------------------------------
 
+    /// Opens `url` in the system's browser, once. Coming back from the browser, Android can hand the tap that left
+    /// the app to the screen again; the same link within a short while is that echo, not a new tap.
+    fn open_link(&mut self, url: String) {
+        let now = std::time::Instant::now();
+        if let Some((last, at)) = &self.last_link
+            && *last == url
+            && now.duration_since(*at) < LINK_ECHO
+        {
+            return;
+        }
+        if let Err(e) = self.platform.open_url(&url) {
+            self.notice = Some(e);
+        }
+        self.last_link = Some((url, now));
+    }
+
     fn ask_terms(&mut self, model: UpscaleModel) {
         if let Some(Outcome::Terms { files, bytes, .. }) = self.run(Command::ModelsTerms { model: DownloadModel::upscaler(model) }) {
             self.terms = Some(Terms { model, files, bytes });
@@ -667,10 +689,8 @@ impl MobileApp {
                 }
             }
         });
-        if let Some(url) = open_url
-            && let Err(e) = self.platform.open_url(&url)
-        {
-            self.notice = Some(e);
+        if let Some(url) = open_url {
+            self.open_link(url);
         }
         match answer {
             Some(true) => {
