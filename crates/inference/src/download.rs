@@ -73,6 +73,27 @@ pub struct Downloaded {
 }
 
 /// The site a download address names.
+/// One file of a download, as a host that fetches the files itself needs it: on Android the shared client's HTTPS
+/// check refuses certificates that name no OCSP responder, so the app fetches with the system's own HTTP stack and
+/// puts each file at `folder`/`file` under the models folder; [`Inference::download`] then finds it whole, checks its
+/// fingerprint and installs it without fetching it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFile {
+    /// Where the publisher serves it.
+    pub url: String,
+    /// The folder under the models folder it goes in.
+    pub folder: String,
+    /// Its file name.
+    pub file: String,
+    /// Its size in bytes.
+    pub bytes: u64,
+}
+
+/// The files `what` downloads, and where each goes.
+pub fn download_sources(what: Downloadable) -> Result<Vec<SourceFile>, InferenceError> {
+    Ok(files(what)?.into_iter().map(|f| SourceFile { url: f.source.url(), folder: f.folder, file: f.filename, bytes: f.size_bytes }).collect())
+}
+
 fn host(url: &str) -> String {
     url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or_default().to_owned()
 }

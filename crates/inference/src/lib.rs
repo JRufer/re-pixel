@@ -22,7 +22,7 @@ mod room;
 mod tile;
 
 pub use card::Card;
-pub use download::{Download, Downloadable, Downloaded, Terms, download_room, download_terms};
+pub use download::{Download, Downloadable, Downloaded, SourceFile, Terms, download_room, download_sources, download_terms};
 pub use faces::FacesInstalled;
 pub use feature::{
     ART_FILE, ART_LABEL, ART_WEIGHTS_FILE, FACE_DETECTOR_FILE, FACE_FILE, FACE_FOLDER, FACE_WEIGHTS_FILE, REPAIR_FILE, REPAIR_LABEL, SOURCE_BYTES, SOURCE_FILE,
@@ -248,12 +248,18 @@ impl Inference {
         })
     }
 
+    /// Where [`Inference::with_store`] keeps installed models for the store file at `store`: a `models` folder beside
+    /// it. A download's files found there, whole and correct, are installed without being fetched again.
+    pub fn models_dir_for_store(store: &std::path::Path) -> PathBuf {
+        models_beside(store)
+    }
+
     /// A client over the shared store file at `store`, with secrets read only from the environment and installed
     /// models in `models` beside it: for tests, the CLI's `--ai-store` and isolated sessions.
     pub fn with_store(store: impl Into<PathBuf>) -> Result<Self, InferenceError> {
         let app = AppId::new(APP_ID).map_err(|e| InferenceError::Setup(e.to_string()))?;
         let store = store.into();
-        let models = store.parent().map_or_else(|| PathBuf::from("models"), |p| p.join("models"));
+        let models = models_beside(&store);
         let client = AiClient::new(app.clone(), SharedStore::new(&store), Arc::new(EnvStore::new())).with_factory(factory());
         Ok(Inference {
             app,
@@ -853,6 +859,11 @@ fn model_name(label: String) -> String {
         Some(name) => name.to_owned(),
         None => label,
     }
+}
+
+/// The `models` folder beside the store file at `store`.
+fn models_beside(store: &std::path::Path) -> PathBuf {
+    store.parent().map_or_else(|| PathBuf::from("models"), |p| p.join("models"))
 }
 
 #[cfg(test)]

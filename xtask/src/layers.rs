@@ -19,6 +19,7 @@ pub const TABLE: &[(&str, Layer)] = &[
     ("repixel-ui-egui", Layer::L(5)),
     ("repixel", Layer::Exempt),
     ("repixel-cli", Layer::Exempt),
+    ("repixel-android", Layer::Exempt),
     ("xtask", Layer::Exempt),
 ];
 

@@ -9,6 +9,7 @@ workflow collects. The app's code is the same on every system; only what is here
 | macOS (Apple silicon) | [macos/](macos/) | a Mac | `RePixel.app` and `RePixel-<version>-<arch>.dmg` |
 | Windows (x64, ARM64) | [windows/](windows/) | Windows, or GitHub's Windows runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-windows-<arch>.msi` and `…-portable.zip` |
 | Linux (x86_64, aarch64) | [linux/](linux/) | Linux, or GitHub's Ubuntu 22.04 runners ([packages.yml](../.github/workflows/packages.yml)) | `RePixel-<version>-linux-<arch>.tar.gz`, `.deb` and `.rpm` |
+| Android (arm64 phones and tablets, preview) | [android/](android/) | Linux with the Android SDK and NDK | `dist/android/RePixel-<version>-android-arm64.apk` |
 
 ## macOS
 
@@ -51,6 +52,23 @@ graphics card, an NVIDIA RTX 3070, where every model ran, Fine detail included
   `repixel` (its settings' name), which the menu entry names as `StartupWMClass`.
 - A preview: the window has run on one desktop, KDE on Wayland, and the models have not been measured on Linux. A
   Flatpak comes later ([plan](../docs/design/windows-linux.md)).
+
+## Android
+
+- `packaging/android/build-apk.sh` builds `apps/repixel-android` for arm64 Android with the NDK and packs it with the
+  SDK's own tools (aapt2, d8, zipalign, apksigner); there is no Gradle project. `--install` also installs it on the
+  device `adb` sees and starts it. It needs `ANDROID_HOME` (default `~/Android/Sdk`) with an NDK, a platform
+  (android-34 or later) and build-tools, a JDK for `d8` and `apksigner`, and rustup.
+- The app is Rust behind Android's `NativeActivity` ([AndroidManifest.xml](android/AndroidManifest.xml)): no
+  handwritten Java or Kotlin. The only Java-side code is what the shared HTTPS client's certificate verifier needs on
+  Android: rustls-platform-verifier's three helper classes, which its publishers ship prebuilt as an AAR (MIT OR
+  Apache-2.0, branch `maven-archive` of rustls/rustls-platform-verifier), and Kotlin's standard library that they use
+  (Apache-2.0, Maven Central). The script downloads both, checks them against pinned SHA-256 hashes, and turns them
+  into the APK's `classes.dex`; neither is kept in the repository.
+- Signing: with the SDK's debug key (made if missing), or `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS`. Debug-signed
+  APKs install by `adb` or by opening the file on the device; they are not for an app store.
+- Models download inside the app, as on the desktop, into the app's private storage. Fine detail is not offered on
+  Android (an 8 GB model that needs 16 GB of memory), and Photo runs its faster version.
 
 ## Releasing
 
