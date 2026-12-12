@@ -36,6 +36,7 @@ fn android_main(app: AndroidApp) {
 }
 
 fn start(app: AndroidApp) -> Result<(), String> {
+    log::info!("RePixel {} starting", env!("CARGO_PKG_VERSION"));
     let internal = app.internal_data_path().ok_or("Android gave the app no data folder")?;
     let external = app.external_data_path().unwrap_or_else(|| internal.clone());
     // Model downloads go through the shared HTTPS client, which checks certificates with Android's own verifier;
