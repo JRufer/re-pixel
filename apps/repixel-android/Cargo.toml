@@ -1,0 +1,50 @@
+[package]
+name = "repixel-android"
+description = "RePixel for Android phones and tablets: a touch-first screen over the same engine, models and pipeline as the desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lib]
+name = "repixel_android"
+# `cdylib` is what Android's NativeActivity loads; `rlib` lets the workspace build and test the screen on any system.
+crate-type = ["cdylib", "rlib"]
+
+# The workspace's lints, except that `unsafe_code` is `deny` rather than `forbid`: Android's NativeActivity finds the
+# app by the exported symbol `android_main`, and exporting a symbol (`#[unsafe(no_mangle)]`) is unsafe code. That one
+# item is allowed in `src/android.rs`; nothing else in the crate may use `unsafe`. Keep this table in step with
+# `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+
+[dependencies]
+craft = { workspace = true }
+# The screen is plain egui (the framework's fork, through the workspace `[patch]`); eframe opens it on Android only.
+egui = { version = "0.37", default-features = false }
+log = "0.4"
+repixel-core = { workspace = true }
+repixel-engine = { workspace = true }
+repixel-image-io = { workspace = true }
+repixel-inference = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["glow", "default_fonts", "android-native-activity"] }
+# For the `AndroidApp` handed to `android_main` (the framework's winit fork, through the workspace `[patch]`).
+winit = { version = "0.30", default-features = false }
+# The same jni release android-activity uses, so `JavaVM::singleton()` is the one it set up before `android_main`.
+jni = "0.22"
+# Model downloads use the shared HTTP client's platform verifier, which on Android must be handed the app's context.
+rustls-platform-verifier = "0.7"
+android_logger = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }
