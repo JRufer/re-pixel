@@ -62,22 +62,6 @@ fn is_picture(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.iter().any(|known| e.eq_ignore_ascii_case(known)))
 }
 
-/// The model files (`.pth`, `.safetensors`) directly in `folder`, newest first: what a person fetched with the
-/// browser to install by hand.
-pub fn model_files(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pth") || e.eq_ignore_ascii_case("safetensors"))
-        })
-        .map(|p| (fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), p))
-        .collect();
-    files.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
-    files.into_iter().map(|(_, p)| p).collect()
-}
-
 /// Copies the result at `staged` into `folder` (made if missing) under its own name, or with ` (2)`, ` (3)` … before
 /// the extension when that name is taken, so nothing is overwritten. Returns where it went.
 pub fn publish(staged: &Path, folder: &Path) -> io::Result<PathBuf> {

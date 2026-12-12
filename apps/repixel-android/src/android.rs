@@ -15,6 +15,9 @@ const PACKAGE: &str = "io.github.juansebsol.repixel";
 /// The phone's shared storage for its main user, where the camera, screenshots and downloads are.
 const SHARED: &str = "/storage/emulated/0";
 
+/// How much of a download is copied from Java to Rust at a time.
+const CHUNK: usize = 64 * 1024;
+
 /// `Intent.FLAG_ACTIVITY_NEW_TASK`: needed to start an activity from the application's context.
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 
@@ -49,8 +52,10 @@ fn start(app: AndroidApp) -> Result<(), String> {
     if let Err(e) = with_context(|env, context| rustls_platform_verifier::android::init_with_env(env, context)) {
         log::error!("model downloads will fail: {e}");
     }
-    let platform: Arc<dyn Platform> = Arc::new(AndroidPlatform { staging: external.join("staging") });
-    let inference = match repixel_inference::Inference::with_store(internal.join("ai").join("store.json")) {
+    let store = internal.join("ai").join("store.json");
+    let models = repixel_inference::Inference::models_dir_for_store(&store);
+    let platform: Arc<dyn Platform> = Arc::new(AndroidPlatform { staging: external.join("staging"), models });
+    let inference = match repixel_inference::Inference::with_store(store) {
         Ok(inference) => Some(inference),
         Err(e) => {
             log::error!("{e}");
@@ -77,6 +82,7 @@ impl eframe::App for EframeApp {
 /// Android, through its runtime.
 struct AndroidPlatform {
     staging: PathBuf,
+    models: PathBuf,
 }
 
 impl Platform for AndroidPlatform {
@@ -152,8 +158,38 @@ impl Platform for AndroidPlatform {
         vec![shared.join("DCIM"), shared.join("Pictures"), shared.join("Download")]
     }
 
-    fn downloads_folder(&self) -> PathBuf {
-        Path::new(SHARED).join("Download")
+    fn models_folder(&self) -> Option<PathBuf> {
+        Some(self.models.clone())
+    }
+
+    fn fetch(&self, url: &str, dest: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+        let mut out = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        with_context(|env, _context| {
+            let text = env.new_string(url)?;
+            let link = env.new_object(jni_str!("java/net/URL"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::from(&text)])?;
+            let connection = env.call_method(&link, jni_str!("openConnection"), jni_sig!("()Ljava/net/URLConnection;"), &[])?.l()?;
+            let input = env.call_method(&connection, jni_str!("getInputStream"), jni_sig!("()Ljava/io/InputStream;"), &[])?.l()?;
+            let chunk = env.new_byte_array(CHUNK)?;
+            let mut buf = vec![0i8; CHUNK];
+            let mut written = 0u64;
+            let result = loop {
+                let n = env.call_method(&input, jni_str!("read"), jni_sig!("([B)I"), &[JValue::Object(&chunk)])?.i()?;
+                let Ok(n) = usize::try_from(n) else { break Ok(()) };
+                let n = n.min(CHUNK);
+                chunk.get_region(env, 0, &mut buf[..n])?;
+                let bytes: Vec<u8> = buf[..n].iter().map(|b| b.to_ne_bytes()[0]).collect();
+                if let Err(e) = std::io::Write::write_all(&mut out, &bytes) {
+                    break Err(e);
+                }
+                written += n as u64;
+                progress(written);
+            };
+            env.call_method(&input, jni_str!("close"), jni_sig!("()V"), &[])?;
+            Ok(result)
+        })
+        .map_err(|e| format!("Could not fetch {url}: {e}"))?
+        .map_err(|e| format!("{}: {e}", dest.display()))?;
+        out.sync_all().map_err(|e| format!("{}: {e}", dest.display()))
     }
 
     fn save_folder(&self) -> PathBuf {

@@ -11,6 +11,8 @@ use repixel_engine::{Availability, Command, DownloadModel, Engine, FileTerms, Ou
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 
 /// The models offered on a phone, in order. Fine detail is left out: it is an 8 GB download that needs 16 GB of
 /// memory. "Photo" runs its faster version (Real-ESRGAN x4plus) on a phone; see `MobileApp::new`.
@@ -85,6 +87,14 @@ struct Terms {
     bytes: u64,
 }
 
+/// Model files being fetched by the platform before the engine installs them.
+struct Fetching {
+    model: UpscaleModel,
+    done: Arc<AtomicU64>,
+    total: u64,
+    finished: Receiver<Result<(), String>>,
+}
+
 /// The whole app's screen.
 pub struct MobileApp {
     engine: Engine,
@@ -102,6 +112,8 @@ pub struct MobileApp {
     frames: u64,
     /// The last link opened, and when.
     last_link: Option<(String, std::time::Instant)>,
+    fetching: Option<Fetching>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl MobileApp {
@@ -111,8 +123,9 @@ impl MobileApp {
         let mut engine = Engine::new(services);
         let repaint = ctx.clone();
         engine.set_waker(Arc::new(move || repaint.request_repaint()));
-        let repaint = ctx.clone();
-        let loader = Loader::new(Arc::new(move || repaint.request_repaint()));
+        let repaint_ctx = ctx.clone();
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || repaint_ctx.request_repaint());
+        let loader = Loader::new(repaint.clone());
         let mut app = MobileApp {
             access: platform.photo_access(),
             engine,
@@ -128,6 +141,8 @@ impl MobileApp {
             notice: None,
             frames: 0,
             last_link: None,
+            fetching: None,
+            repaint,
         };
         // A phone runs Photo's faster version: the transformer takes several times longer and more memory.
         app.run(Command::ModelsSetPhotoVersion { version: PhotoVersion::Faster });
@@ -185,6 +200,7 @@ impl MobileApp {
         for loaded in self.loader.finished() {
             self.take_loaded(ctx, loaded);
         }
+        self.follow_fetching();
         self.follow_downloads();
         self.follow_photo_jobs();
         // Access is asked again now and then: the person may come back from the settings page having allowed it.
@@ -536,6 +552,8 @@ impl MobileApp {
             .downloads
             .iter()
             .find_map(|id| self.engine.state().job(*id).filter(|j| j.name.contains(DownloadModel::upscaler(running).label())).map(|j| j.state.fraction()));
+        let downloading = downloading
+            .or_else(|| self.fetching.as_ref().filter(|f| f.model == running).map(|f| Some(f.done.load(Ordering::Relaxed) as f32 / f.total.max(1) as f32)));
         match (self.models.get(&running), downloading) {
             (_, Some(fraction)) => {
                 ui.add(ProgressBar::new(fraction.unwrap_or(0.0)).text(self.tr.t("Downloading the model…")));
@@ -548,36 +566,10 @@ impl MobileApp {
                 if ui.add(Button::new(self.tr.t("Download model")).min_size(vec2(0.0, 44.0))).clicked() {
                     self.ask_terms(running);
                 }
-                self.install_row(ui);
             }
             (None, None) => {
                 ui.label(RichText::new(self.tr.t("The AI models could not be set up on this phone.")).weak());
             }
-        }
-    }
-
-    /// Model files in the Download folder, each with a button that installs it: for when the in-app download
-    /// cannot reach the publisher, the person fetches the file with the browser instead.
-    fn install_row(&mut self, ui: &mut Ui) {
-        let files = gallery::model_files(&self.platform.downloads_folder());
-        if files.is_empty() {
-            ui.label(RichText::new(self.tr.t("Or fetch the model file with your browser; it can then be installed from the Download folder.")).small().weak());
-            return;
-        }
-        let mut install = None;
-        for path in files.iter().take(3) {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if ui.add(Button::new(format!("{} {name}", self.tr.t("Install"))).min_size(vec2(0.0, 40.0)).wrap()).clicked() {
-                install = Some(path.clone());
-            }
-        }
-        if let Some(path) = install {
-            match self.run(Command::ModelsInstall { path }) {
-                Some(Outcome::Installed { which, .. }) => self.notice = Some(format!("{} {}", self.tr.t("Installed"), self.tr.t(which.label()))),
-                Some(Outcome::FacesInstalled { .. }) => self.notice = Some(self.tr.t("Installed the face model; it is not used on this device yet.")),
-                _ => {}
-            }
-            self.refresh_models();
         }
     }
 
@@ -672,6 +664,54 @@ impl MobileApp {
         self.last_link = Some((url, now));
     }
 
+    /// Downloads `model`, its terms accepted. Where the platform fetches files itself (Android, whose HTTPS check
+    /// in the shared client refuses some publishers' certificates), it puts them in the models folder first and the
+    /// engine's download then checks and installs them without fetching again.
+    fn start_download(&mut self, model: UpscaleModel) {
+        let Some(models) = self.platform.models_folder() else {
+            self.engine_download(model);
+            return;
+        };
+        let sources = match repixel_inference::download_sources(repixel_inference::Downloadable::Upscaler(model)) {
+            Ok(sources) => sources,
+            Err(e) => {
+                self.notice = Some(e.to_string());
+                return;
+            }
+        };
+        let done = Arc::new(AtomicU64::new(0));
+        let total = sources.iter().map(|s| s.bytes).sum();
+        let (tx, finished) = std::sync::mpsc::channel();
+        let (platform, repaint, counter) = (self.platform.clone(), self.repaint.clone(), done.clone());
+        let spawned = std::thread::Builder::new().name("repixel-fetch".to_owned()).spawn(move || {
+            let result = fetch_all(platform.as_ref(), &models, &sources, &counter, repaint.as_ref());
+            let _ = tx.send(result);
+            repaint();
+        });
+        match spawned {
+            Ok(_) => self.fetching = Some(Fetching { model, done, total, finished }),
+            Err(e) => self.notice = Some(e.to_string()),
+        }
+    }
+
+    fn engine_download(&mut self, model: UpscaleModel) {
+        let command = Command::ModelsDownload { model: DownloadModel::upscaler(model), accept_terms: true, accept_unread_card: false };
+        if let Some(Outcome::Started { job }) = self.run(command) {
+            self.downloads.push(job.id);
+        }
+    }
+
+    fn follow_fetching(&mut self) {
+        let Some(fetching) = self.fetching.as_ref() else { return };
+        let Ok(result) = fetching.finished.try_recv() else { return };
+        let model = fetching.model;
+        self.fetching = None;
+        match result {
+            Ok(()) => self.engine_download(model),
+            Err(e) => self.notice = Some(e),
+        }
+    }
+
     fn ask_terms(&mut self, model: UpscaleModel) {
         if let Some(Outcome::Terms { files, bytes, .. }) = self.run(Command::ModelsTerms { model: DownloadModel::upscaler(model) }) {
             self.terms = Some(Terms { model, files, bytes });
@@ -722,15 +762,40 @@ impl MobileApp {
         match answer {
             Some(true) => {
                 self.terms = None;
-                let command = Command::ModelsDownload { model: DownloadModel::upscaler(model), accept_terms: true, accept_unread_card: false };
-                if let Some(Outcome::Started { job }) = self.run(command) {
-                    self.downloads.push(job.id);
-                }
+                self.start_download(model);
             }
             Some(false) => self.terms = None,
             None => {}
         }
     }
+}
+
+/// Fetches each of `sources` into its folder under `models`, skipping a file already there at its full size, through
+/// a `.part` file so a broken fetch never looks whole. `done` counts the bytes over every file.
+fn fetch_all(
+    platform: &dyn Platform,
+    models: &std::path::Path,
+    sources: &[repixel_inference::SourceFile],
+    done: &AtomicU64,
+    repaint: &(dyn Fn() + Send + Sync),
+) -> Result<(), String> {
+    let mut before = 0u64;
+    for source in sources {
+        let folder = models.join(&source.folder);
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let dest = folder.join(&source.file);
+        if !std::fs::metadata(&dest).is_ok_and(|m| m.len() == source.bytes) {
+            let part = folder.join(format!("{}.part", source.file));
+            platform.fetch(&source.url, &part, &mut |n| {
+                done.store(before + n.min(source.bytes), Ordering::Relaxed);
+                repaint();
+            })?;
+            std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+        }
+        before += source.bytes;
+        done.store(before, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// Bigger text and controls for fingers, keeping the theme's colours.

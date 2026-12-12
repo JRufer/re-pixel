@@ -28,8 +28,18 @@ pub trait Platform: Send + Sync {
     /// The folders whose pictures the gallery lists, most likely first.
     fn photo_folders(&self) -> Vec<PathBuf>;
 
-    /// The folder a browser saves downloads to, where a model file fetched by hand can be installed from.
-    fn downloads_folder(&self) -> PathBuf;
+    /// Where the AI client keeps installed models, when this platform fetches model files itself with
+    /// [`Self::fetch`]; `None` when the shared client downloads them.
+    fn models_folder(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Fetches `url` into the file `dest` with the system's own HTTP stack, calling `progress` with the bytes written
+    /// so far. Only asked of a platform that names a [`Self::models_folder`].
+    fn fetch(&self, url: &str, dest: &Path, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
+        let _ = (dest, progress);
+        Err(format!("This system does not fetch {url} itself."))
+    }
 
     /// Where saved results go, made when the first one is saved.
     fn save_folder(&self) -> PathBuf;
@@ -71,10 +81,6 @@ impl Platform for Folders {
 
     fn photo_folders(&self) -> Vec<PathBuf> {
         self.photos.clone()
-    }
-
-    fn downloads_folder(&self) -> PathBuf {
-        self.photos.first().cloned().unwrap_or_default()
     }
 
     fn save_folder(&self) -> PathBuf {
